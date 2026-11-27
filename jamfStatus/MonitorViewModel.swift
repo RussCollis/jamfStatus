@@ -7,6 +7,14 @@ struct ParsedNotification: Identifiable {
     let id = UUID()
     let displayTitle: String
     let key: String
+    /// Identity that stays the same as the notification counts down (excludes day counts),
+    /// so an acknowledgement survives the title changing from "12 days" to "11 days".
+    let stableIdentity: String
+    /// Certificate expiry/revocation notifications re-alert daily even after being acknowledged.
+    let isCertificate: Bool
+
+    /// Params that change from day to day and must not be part of the identity.
+    private static let volatileParams: Set<String> = ["days", "validDays"]
 
     init?(raw: [String: Any]) {
         guard let alertTitle = raw["type"] as? String else { return nil }
@@ -25,8 +33,19 @@ struct ParsedNotification: Identifiable {
             title = title.replacingOccurrences(of: "{{\(k)}}", with: "\(v)")
         }
 
-        self.displayTitle = title
-        self.key          = titleKey
+        let stableParams = params
+            .filter { !Self.volatileParams.contains($0.key) }
+            .map { "\($0.key)=\($0.value)" }
+            .sorted()
+            .joined(separator: ",")
+
+        self.displayTitle   = title
+        self.key            = titleKey
+        self.stableIdentity = "\(alertTitle)|\(stableParams)"
+
+        let kind = "\(alertTitle) \(titleKey)"
+        self.isCertificate = (kind.contains("CERT") || kind.contains("BUILT_IN_CA"))
+            && (kind.contains("EXPIR") || kind.contains("REVOKED"))
     }
 }
 
@@ -184,6 +203,7 @@ final class MonitorViewModel: ObservableObject {
         // Forget acknowledgements for notifications that have cleared, so they alert again if
         // they come back. Only prune when connected; a failed poll returns no notifications.
         if status.connection == .connected {
+            migrateLegacyAcknowledgements(status.notifications, instance: instance)
             let current = Set(status.notifications.map { alertSignature($0, instance: instance) })
             let prefix = instance.id.uuidString + "|"
             let stale = acknowledgedAlerts.filter { $0.hasPrefix(prefix) && !current.contains($0) }
@@ -303,8 +323,27 @@ final class MonitorViewModel: ObservableObject {
 
     // MARK: - Instance notification popup
 
+    /// Certificate notifications include today's date, so an acknowledgement only lasts for
+    /// the day and they alert again daily. Yesterday's acknowledgement is pruned as stale.
     private func alertSignature(_ note: ParsedNotification, instance: JamfInstance) -> String {
-        "\(instance.id.uuidString)|\(note.key)|\(note.displayTitle)"
+        let base = "\(instance.id.uuidString)|\(note.key)|\(note.stableIdentity)"
+        guard note.isCertificate else { return base }
+        return base + "|" + Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+    }
+
+    /// Converts acknowledgements saved with the old title-based signature to the stable one,
+    /// so notifications acknowledged before this change stay acknowledged.
+    private func migrateLegacyAcknowledgements(_ notes: [ParsedNotification], instance: JamfInstance) {
+        var changed = false
+        for note in notes {
+            let legacy = "\(instance.id.uuidString)|\(note.key)|\(note.displayTitle)"
+            if acknowledgedAlerts.contains(legacy) {
+                acknowledgedAlerts.remove(legacy)
+                acknowledgedAlerts.insert(alertSignature(note, instance: instance))
+                changed = true
+            }
+        }
+        if changed { saveAcknowledgedAlerts() }
     }
 
     private func saveAcknowledgedAlerts() {
