@@ -1,5 +1,7 @@
 ## Change log
 
+2026-12-05: v3.2.4 - Acknowledged notifications no longer reappear when they briefly drop out of Jamf Pro's notification list or a notifications request fails. Notifications are now shown once per Jamf Pro version: acknowledgements are kept until the server's Jamf Pro version changes. Certificate notifications still alert once a day.
+
 2026-11-27: v3.2.3 - Acknowledged notifications no longer reappear each day when a day count in their title changes. Certificate expiry notifications still alert once a day after being acknowledged, until the certificate is renewed.
 
 2026-11-18: v3.2.2 - Distribution build: the app is signed with a Developer ID certificate and shipped in a signed, notarized and stapled distribution package. Bundle identifier changed to com.russcollis.jamfStatus.

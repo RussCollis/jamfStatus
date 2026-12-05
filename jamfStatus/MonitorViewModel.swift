@@ -189,8 +189,14 @@ final class MonitorViewModel: ObservableObject {
             return
         }
 
+        if let version = await fetchJamfProVersion(instance, token: token.token) {
+            resetAcknowledgementsIfUpgraded(instance, version: version)
+        }
+
         var newStatus = InstanceStatus(connection: .connected, authMessage: "success")
+        // A failed notifications request keeps the last known list rather than clearing it
         newStatus.notifications = await fetchNotifications(instance, token: token.token)
+            ?? status(for: instance.id).notifications
         newStatus.healthStatus  = await fetchHealthStatus(instance, token: token.token)
         setStatus(newStatus, for: instance.id)
     }
@@ -200,24 +206,19 @@ final class MonitorViewModel: ObservableObject {
         guard let instance = instances.first(where: { $0.id == instanceId }) else { return }
         statuses[instanceId] = status
 
-        // Forget acknowledgements for notifications that have cleared, so they alert again if
-        // they come back. Only prune when connected; a failed poll returns no notifications.
+        // Acknowledgements are kept even if a notification drops out of the list, so it stays
+        // quiet if it comes back. They are only cleared when the Jamf Pro version changes.
         if status.connection == .connected {
             migrateLegacyAcknowledgements(status.notifications, instance: instance)
-            let current = Set(status.notifications.map { alertSignature($0, instance: instance) })
-            let prefix = instance.id.uuidString + "|"
-            let stale = acknowledgedAlerts.filter { $0.hasPrefix(prefix) && !current.contains($0) }
-            if !stale.isEmpty {
-                acknowledgedAlerts.subtract(stale)
-                saveAcknowledgedAlerts()
-            }
+            pruneExpiredCertificateAcknowledgements()
         }
         updateMenuBarIcon()
     }
 
     // MARK: - Notifications
 
-    private func fetchNotifications(_ instance: JamfInstance, token: String) async -> [ParsedNotification] {
+    /// Returns nil when the request fails, so a failed poll isn't mistaken for "no notifications".
+    private func fetchNotifications(_ instance: JamfInstance, token: String) async -> [ParsedNotification]? {
         do {
             let alerts = try await UapiCall().get(serverUrl: instance.url, token: token, endpoint: "v1/notifications")
             return alerts.compactMap { ParsedNotification(raw: $0) }
@@ -226,7 +227,50 @@ final class MonitorViewModel: ObservableObject {
         } catch {
             Logger.jpapi.info("[\(instance.displayName, privacy: .public)] notifications request failed: \(error.localizedDescription, privacy: .public)")
         }
-        return []
+        return nil
+    }
+
+    // MARK: - Jamf Pro version
+
+    private func fetchJamfProVersion(_ instance: JamfInstance, token: String) async -> String? {
+        guard let url = URL(string: "\(instance.url)/api/v1/jamf-pro-version") else { return nil }
+
+        var request = URLRequest(url: url)
+        request.httpMethod  = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(AppInfo.userAgentHeader, forHTTPHeaderField: "User-Agent")
+
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let version = json["version"] as? String, !version.isEmpty else {
+            Logger.jpapi.info("[\(instance.displayName, privacy: .public)] Jamf Pro version request failed")
+            return nil
+        }
+        return version
+    }
+
+    /// Notifications are shown once per Jamf Pro version: when an instance's version changes,
+    /// its acknowledgements are cleared so outstanding notifications alert once more.
+    private func resetAcknowledgementsIfUpgraded(_ instance: JamfInstance, version: String) {
+        let defaultsKey = "acknowledgedJamfProVersions"
+        var versions = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String] ?? [:]
+        let previous = versions[instance.id.uuidString]
+        guard previous != version else { return }
+
+        if let previous {
+            let prefix = instance.id.uuidString + "|"
+            let cleared = acknowledgedAlerts.filter { $0.hasPrefix(prefix) }
+            if !cleared.isEmpty {
+                acknowledgedAlerts.subtract(cleared)
+                saveAcknowledgedAlerts()
+            }
+            writeToLog.message(stringOfText: ["[Alert] \(instance.displayName) Jamf Pro version changed from \(previous) to \(version); notification acknowledgements reset"])
+        }
+        versions[instance.id.uuidString] = version
+        UserDefaults.standard.set(versions, forKey: defaultsKey)
     }
 
     // MARK: - Cloud status
@@ -329,6 +373,17 @@ final class MonitorViewModel: ObservableObject {
         let base = "\(instance.id.uuidString)|\(note.key)|\(note.stableIdentity)"
         guard note.isCertificate else { return base }
         return base + "|" + Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+    }
+
+    /// Drops certificate acknowledgements from previous days so they don't accumulate.
+    private func pruneExpiredCertificateAcknowledgements() {
+        let today = "|" + Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let expired = acknowledgedAlerts.filter {
+            $0.range(of: #"\|\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil && !$0.hasSuffix(today)
+        }
+        guard !expired.isEmpty else { return }
+        acknowledgedAlerts.subtract(expired)
+        saveAcknowledgedAlerts()
     }
 
     /// Converts acknowledgements saved with the old title-based signature to the stable one,

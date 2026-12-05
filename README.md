@@ -4,7 +4,7 @@
  
 Download: [jamfStatus](https://github.com/jamf/jamfStatus/releases/latest/download/jamfStatus.zip)
 
-**Version:** 3.2.3
+**Version:** 3.2.4
 **Owner:** Russell Collis
 
 ## Installation
@@ -80,7 +80,7 @@ Notifications, if any, will appear after the next polling cycle once the informa
 
 A popup listing outstanding notifications, grouped by server, is displayed every 15 minutes. Each server can be handled independently:
 
-- **Acknowledge** stops the popup for that server's current notifications. They stay acknowledged until they clear in Jamf Pro, even if a countdown in the title changes (for example "Expiring In 30 days" becoming "29 days"). A new notification will display the popup again.
+- **Acknowledge** stops the popup for that server's current notifications. Each notification is shown once per Jamf Pro version: once acknowledged it stays quiet, even if it briefly drops out of Jamf Pro and comes back, or a countdown in the title changes (for example "Expiring In 30 days" becoming "29 days"). When the server is upgraded to a new Jamf Pro version, outstanding notifications alert once more. A new notification will display the popup again.
 - **Certificate notifications** (expiring, expired or revoked certificates) are the exception: acknowledging one quiets it for the rest of the day, and it alerts again the next day until the certificate is dealt with.
 - **Ignore 1 Hour** snoozes that server for an hour while other servers continue to alert.
 - **Acknowledge All** / **Ignore All for 1 Hour** handle every listed server at once.
