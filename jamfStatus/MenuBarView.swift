@@ -17,6 +17,7 @@ private struct SettingsButton: View {
 struct MenuBarView: View {
     @EnvironmentObject var monitor: MonitorViewModel
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(ExpiryWatch.enabledKey) private var expiryWatchEnabled: Bool = true
 
     var body: some View {
         Button("About…") {
@@ -57,6 +58,19 @@ struct MenuBarView: View {
             openWindow(id: "health-status")
         }
 
+        // Expiry Watch window. Each server's renewals are in a submenu beneath it (see expiryMenu)
+        if expiryWatchEnabled {
+            Button("Expiry Watch…") {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: "expiry-watch")
+            }
+
+            // Reminders not tied to a server get their own submenu; each server's renewals are listed under it
+            if let other = monitor.expirySections.first(where: { $0.id == "unassigned" }) {
+                expiryMenu(title: "Other Reminders", items: other.items)
+            }
+        }
+
         if monitor.instances.contains(where: { !monitor.status(for: $0.id).notifications.isEmpty }) {
             Button("Notifications…") {
                 NSApp.activate(ignoringOtherApps: true)
@@ -77,6 +91,13 @@ struct MenuBarView: View {
                 }
             }
             .help(instance.url)
+
+            if expiryWatchEnabled {
+                let expiries = monitor.expiries(for: instance.id)
+                if !expiries.isEmpty {
+                    expiryMenu(title: "      Expiry Watch", items: expiries)
+                }
+            }
 
             if !status.notifications.isEmpty {
                 Menu("      Notifications (\(status.notifications.count))") {
@@ -113,6 +134,29 @@ struct MenuBarView: View {
 
         Button("Quit") {
             NSApplication.shared.terminate(nil)
+        }
+    }
+
+    /// Submenu of renewals grouped into the colour bands, most urgent first. The title's light
+    /// shows the most urgent band: green until something is within 60 days, then yellow, etc.
+    @ViewBuilder
+    private func expiryMenu(title: String, items: [ExpiryItem]) -> some View {
+        let worst = items.map(\.level).max() ?? .ok
+        Menu("\(title.prefix { $0 == " " })\(worst.emoji) \(title.trimmingCharacters(in: .whitespaces)) (\(items.count))") {
+            ForEach([ExpiryLevel.expired, .critical, .warning, .notice, .ok], id: \.rawValue) { level in
+                let band = items.filter { $0.level == level }
+                if !band.isEmpty {
+                    Section("\(level.emoji) \(level.label)") {
+                        ForEach(band) { item in
+                            Button("\(item.countdownText) · \(item.category.title)"
+                                   + (item.displayName == item.category.title ? "" : " (\(item.displayName))")) {
+                                NSApp.activate(ignoringOtherApps: true)
+                                openWindow(id: "expiry-watch")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

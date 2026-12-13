@@ -4,7 +4,7 @@
  
 Download: [jamfStatus](https://github.com/jamf/jamfStatus/releases/latest/download/jamfStatus.zip)
 
-**Version:** 3.2.4
+**Version:** 3.3.2
 **Owner:** Russell Collis
 
 ## Installation
@@ -92,6 +92,26 @@ Acknowledged notifications remain listed in the menu, marked green, and no longe
 <img src="./jamfStatus/images/instanceAlertAcknowledged.png" alt="Acknowledged notifications" width="500" />
 
 <img src="./jamfStatus/images/notifications.png" alt="Preferences" width="600" />
+
+### Expiry Watch
+
+Expiry Watch counts down to every renewal that can take out the fleet if it's missed, for each configured server:
+
+| Renewal | Source |
+| --- | --- |
+| APNs push certificate | Jamf Pro's push certificate notification (the API doesn't publish this date), or a date you enter |
+| ABM / ADE server tokens | `GET /api/v1/device-enrollments` (`tokenExpirationDate`) |
+| VPP (Apps and Books) tokens | `GET /api/v1/volume-purchasing-locations` |
+| Jamf built-in CA | `GET /api/v1/pki/certificate-authority/active` (`notAfter`) |
+| SSO (SAML) signing certificate | `GET /api/v2/sso/cert` (`keystoreDetails.expiration`) |
+| LDAP / Cloud Identity Provider certificates | `GET /api/v2/cloud-ldaps/{id}/keystore` |
+| API client secrets and anything else | Reminders you enter in Settings › Expiry Watch |
+
+Each renewal is colour-coded: 🟢 more than 60 days, 🟡 60 days or less, 🟠 30 days or less, 🔴 7 days or less, ⛔️ expired. A popup appears when a renewal enters the 60, 30 and 7 day bands, then every day from 7 days until it is renewed. Each server in the menu has an **Expiry Watch** submenu beneath it, grouped into the colour bands with the most urgent first. Its light shows the most urgent band: green until something is within 60 days, then yellow, orange and red. **Expiry Watch…** opens a window listing everything by server. By default, renewals due within 30 days also turn the menu bar icon yellow (7 days or less turns it red).
+
+Dates are read from Jamf Pro every 6 hours (or with the refresh button). If a date can't be read through the API, for example because the account lacks a privilege, Jamf Pro's own expiry notification is used instead. For full coverage the account or API client needs read access to Automated Device Enrollment, Volume Purchasing Locations, PKI, SSO Settings and Cloud Identity Providers.
+
+In Settings › Expiry Watch you can turn the feature off, choose which renewals to watch, keep the menu bar icon from changing, and add reminders. Jamf Pro API client secrets don't expire on their own, so add your rotation date as a reminder. Adding the APNs certificate's exact date gives you the 60 and 30 day warnings before Jamf Pro starts notifying.
 
 The health status can also be viewed for Jamf Cloud hosted instances. The status displays the percent of incoming requests that are successful. When more than one instance is configured, use the picker at the top of the window to choose which instance to view.
 

@@ -10,6 +10,8 @@
 		08E154C31DB4ACFEC37CA010 /* MonitorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C133513CE88E780471F6A416 /* MonitorViewModel.swift */; };
 		30E273EF30AB317500A72041 /* JamfInstance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30E273EE30AB317500A72041 /* JamfInstance.swift */; };
 		30E273F130AB392800A72041 /* InstanceAlertView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30E273F030AB392800A72041 /* InstanceAlertView.swift */; };
+		30FBF59530CEDB13003C3B5E /* ExpiryWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30FBF59430CEDB13003C3B5E /* ExpiryWatch.swift */; };
+		30FBF59730CEDB60003C3B5E /* ExpiryWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30FBF59630CEDB60003C3B5E /* ExpiryWatchView.swift */; };
 		373690D62B5415882B46312A /* CloudStatusWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA1E024C5FB77C789B5A8E9B /* CloudStatusWebView.swift */; };
 		5AD762F930C578F10D3DFA41 /* HealthStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B978E2E8F10DCBB4FB6614E /* HealthStatusView.swift */; };
 		AEED53FA50A0BF12F0B4C26B /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 123EBE836812C80E1645E10A /* MenuBarView.swift */; };
@@ -44,6 +46,8 @@
 		2B978E2E8F10DCBB4FB6614E /* HealthStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthStatusView.swift; sourceTree = "<group>"; };
 		30E273EE30AB317500A72041 /* JamfInstance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JamfInstance.swift; sourceTree = "<group>"; };
 		30E273F030AB392800A72041 /* InstanceAlertView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstanceAlertView.swift; sourceTree = "<group>"; };
+		30FBF59430CEDB13003C3B5E /* ExpiryWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpiryWatch.swift; sourceTree = "<group>"; };
+		30FBF59630CEDB60003C3B5E /* ExpiryWatchView.swift */ = {isa = PBXFileReference; path = ExpiryWatchView.swift; sourceTree = "<group>"; };
 		83873AC4025EC7A5D5C6C23E /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		B5013BC31E95817C0099300A /* jamfStatus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = jamfStatus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B5013BC61E95817C0099300A /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -136,6 +140,8 @@
 				B5AC20311F36479A00C16EAA /* com.jamf.cloudmonitor.plist */,
 				30E273EE30AB317500A72041 /* JamfInstance.swift */,
 				30E273F030AB392800A72041 /* InstanceAlertView.swift */,
+				30FBF59430CEDB13003C3B5E /* ExpiryWatch.swift */,
+				30FBF59630CEDB60003C3B5E /* ExpiryWatchView.swift */,
 			);
 			path = jamfStatus;
 			sourceTree = "<group>";
@@ -249,6 +255,7 @@
 				CEB9969B2EF7DB4500EDDD1C /* HealthStatus.swift in Sources */,
 				30E273EF30AB317500A72041 /* JamfInstance.swift in Sources */,
 				B542A1F324BA90AA00EE33C8 /* WriteToLog.swift in Sources */,
+				30FBF59530CEDB13003C3B5E /* ExpiryWatch.swift in Sources */,
 				CEB996972EF6651C00EDDD1C /* TokenInfo.swift in Sources */,
 				B5E62F32231CAB640012FF5A /* UapiCall.swift in Sources */,
 				CEB996992EF6D96A00EDDD1C /* LoggerExtension.swift in Sources */,
@@ -262,6 +269,7 @@
 				EBDE4374A8396549F6083C0D /* StatusAlertView.swift in Sources */,
 				08E154C31DB4ACFEC37CA010 /* MonitorViewModel.swift in Sources */,
 				AEED53FA50A0BF12F0B4C26B /* MenuBarView.swift in Sources */,
+				30FBF59730CEDB60003C3B5E /* ExpiryWatchView.swift in Sources */,
 				EF8C6EEBF9CDC3157A12572F /* SettingsView.swift in Sources */,
 				5AD762F930C578F10D3DFA41 /* HealthStatusView.swift in Sources */,
 				373690D62B5415882B46312A /* CloudStatusWebView.swift in Sources */,
@@ -411,7 +419,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 10;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = UM5LY5579J;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -430,7 +438,7 @@
 					"$(SDKROOT)/usr/lib/system/introspection",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 3.2.4;
+				MARKETING_VERSION = 3.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.russcollis.jamfStatus;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -447,7 +455,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 10;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = UM5LY5579J;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -466,7 +474,7 @@
 					"$(SDKROOT)/usr/lib/system/introspection",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 3.2.4;
+				MARKETING_VERSION = 3.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.russcollis.jamfStatus;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

@@ -34,6 +34,12 @@ struct JamfStatusApp: App {
         .defaultSize(width: 560, height: 220)
         .windowResizability(.contentSize)
 
+        Window("Expiry Watch", id: "expiry-watch") {
+            ExpiryWatchView()
+                .environmentObject(monitor)
+        }
+        .defaultSize(width: 700, height: 440)
+
         Window("jamfStatus", id: "cloud-status") {
             CloudStatusWebView(url: URL(string: "https://status.jamf.com")!)
         }

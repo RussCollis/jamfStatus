@@ -1,5 +1,11 @@
 ## Change log
 
+2026-12-13: v3.3.2 - Expiry Watch renewals are now listed in a submenu under each server, grouped into the 60, 30 and 7 day colour bands. The submenu's light shows the most urgent band.
+
+2026-12-13: v3.3.1 - Align the Expiry Watch next-renewal light with the instance lights in the menu.
+
+2026-12-13: v3.3.0 - Add Expiry Watch. Counts down to the APNs push certificate, ABM/ADE and VPP tokens, the Jamf built-in CA, SSO and LDAP (Cloud Identity Provider) certificates, and API client secrets for every server, with colour-coded warnings at 60, 30 and 7 days. A popup appears as each renewal enters a band, then daily from 7 days until renewed. Adds an Expiry Watch window, a next-renewal submenu, menu bar icon warnings, and a Settings tab for choosing what to watch and adding your own reminders.
+
 2026-12-05: v3.2.4 - Acknowledged notifications no longer reappear when they briefly drop out of Jamf Pro's notification list or a notifications request fails. Notifications are now shown once per Jamf Pro version: acknowledgements are kept until the server's Jamf Pro version changes. Certificate notifications still alert once a day.
 
 2026-11-27: v3.2.3 - Acknowledged notifications no longer reappear each day when a day count in their title changes. Certificate expiry notifications still alert once a day after being acknowledged, until the certificate is renewed.

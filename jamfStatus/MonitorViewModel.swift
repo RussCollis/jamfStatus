@@ -12,6 +12,9 @@ struct ParsedNotification: Identifiable {
     let stableIdentity: String
     /// Certificate expiry/revocation notifications re-alert daily even after being acknowledged.
     let isCertificate: Bool
+    /// Raw Jamf Pro notification type and params, used by Expiry Watch.
+    let type: String
+    let params: [String: String]
 
     /// Params that change from day to day and must not be part of the identity.
     private static let volatileParams: Set<String> = ["days", "validDays"]
@@ -42,6 +45,8 @@ struct ParsedNotification: Identifiable {
         self.displayTitle   = title
         self.key            = titleKey
         self.stableIdentity = "\(alertTitle)|\(stableParams)"
+        self.type           = alertTitle
+        self.params         = params.mapValues { "\($0)" }
 
         let kind = "\(alertTitle) \(titleKey)"
         self.isCertificate = (kind.contains("CERT") || kind.contains("BUILT_IN_CA"))
@@ -89,6 +94,17 @@ final class MonitorViewModel: ObservableObject {
 
     /// Latest Jamf Cloud status icon, combined with instance alerts to pick the menu bar icon.
     private var cloudIconState: String = "cloudStatus-green"
+
+    // Expiry Watch
+    /// Renewal dates read from each instance's Jamf Pro API.
+    @Published private(set) var fetchedExpiries: [UUID: [ExpiryItem]] = [:]
+    /// Renewal dates entered by hand (API client secrets, exact APNs date, etc.).
+    @Published private(set) var manualExpiries: [ManualExpiry] = ManualExpiryStore.load()
+    @Published private(set) var expiryLastChecked: [UUID: Date] = [:]
+    @Published private(set) var isRefreshingExpiries = false
+    /// Categories the API couldn't read for each instance; notifications fill these in.
+    private var expiryUnavailable: [UUID: Set<ExpiryCategory>] = [:]
+    private var expiryAlertPanel: ExpiryAlertPanel?
 
     /// Credentials for each instance, loaded from the keychain once and kept in memory.
     private var credentials: [UUID: (username: String, password: String)] = [:]
@@ -155,6 +171,8 @@ final class MonitorViewModel: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
                 self?.checkInstanceAlerts()
+                // Countdowns move into a new band at midnight, not only when polled
+                self?.checkExpiryAlerts()
             }
         }
     }
@@ -169,6 +187,7 @@ final class MonitorViewModel: ObservableObject {
         cloudIconState = (try? await getCloudStatus()) ?? "cloudStatus-green"
         updateMenuBarIcon()
         checkInstanceAlerts()
+        checkExpiryAlerts()
     }
 
     private func refresh(_ instance: JamfInstance) async {
@@ -199,6 +218,12 @@ final class MonitorViewModel: ObservableObject {
             ?? status(for: instance.id).notifications
         newStatus.healthStatus  = await fetchHealthStatus(instance, token: token.token)
         setStatus(newStatus, for: instance.id)
+
+        // Renewal dates change rarely, so they're read every few hours rather than every poll
+        let lastChecked = expiryLastChecked[instance.id] ?? .distantPast
+        if ExpiryWatch.isEnabled, Date().timeIntervalSince(lastChecked) >= ExpiryWatch.refreshInterval {
+            await fetchExpiries(instance, token: token.token)
+        }
     }
 
     private func setStatus(_ status: InstanceStatus, for instanceId: UUID) {
@@ -548,16 +573,194 @@ final class MonitorViewModel: ObservableObject {
         }
     }
 
-    /// Menu bar icon reflects the worse of the Jamf Cloud status and unacknowledged instance notifications.
+    /// Menu bar icon reflects the worst of the Jamf Cloud status, unacknowledged instance
+    /// notifications and (optionally) Expiry Watch: red at 7 days or less, yellow at 30 or less.
     private func updateMenuBarIcon() {
         let hasInstanceAlerts = instances.contains { hasUnacknowledgedAlerts($0) }
-        let result = hasInstanceAlerts ? "cloudStatus-red" : cloudIconState
+        var result = hasInstanceAlerts ? "cloudStatus-red" : cloudIconState
+        if ExpiryWatch.isEnabled, ExpiryWatch.affectsIcon, result != "cloudStatus-red",
+           let worst = allExpiries.map(\.level).max() {
+            if worst >= .critical {
+                result = "cloudStatus-red"
+            } else if worst >= .warning {
+                result = "cloudStatus-yellow"
+            }
+        }
         let style = UserDefaults.standard.string(forKey: "menuIconStyle") ?? "color"
         if style == "color" || result == "cloudStatus-green" {
             menuBarIconName = result
         } else {
             menuBarIconName = result == "cloudStatus-yellow" ? "cloudStatus-yellow1" : "cloudStatus-red1"
         }
+    }
+
+    // MARK: - Expiry Watch
+
+    private func fetchExpiries(_ instance: JamfInstance, token: String) async {
+        do {
+            let result = try await ExpiryFetcher(instance: instance, token: token).fetch()
+            // Ignore results for an instance that was removed while it was being read
+            guard instances.contains(where: { $0.id == instance.id }) else { return }
+            fetchedExpiries[instance.id]   = result.items
+            expiryUnavailable[instance.id] = result.unavailable
+            expiryLastChecked[instance.id] = Date()
+            if !result.unavailable.isEmpty {
+                let names = result.unavailable.map(\.title).sorted().joined(separator: ", ")
+                writeToLog.message(stringOfText: ["[Expiry] \(instance.displayName): couldn't read \(names) from the API; using Jamf Pro notifications for these"])
+            }
+        } catch {
+            await TokenManager.shared.invalidate(instance.id)
+        }
+        updateMenuBarIcon()
+    }
+
+    /// Re-reads renewal dates from every instance now (the Refresh button).
+    func refreshExpiriesNow() {
+        guard !isRefreshingExpiries else { return }
+        isRefreshingExpiries = true
+        Task {
+            await withTaskGroup(of: Void.self) { group in
+                for instance in instances {
+                    guard let creds = credentials[instance.id] else { continue }
+                    group.addTask {
+                        let token = await TokenManager.shared.validToken(
+                            for: instance, username: creds.username.lowercased(), password: creds.password
+                        )
+                        guard token.authMessage == "success" else { return }
+                        await self.fetchExpiries(instance, token: token.token)
+                    }
+                }
+            }
+            isRefreshingExpiries = false
+            checkExpiryAlerts()
+        }
+    }
+
+    /// Every watched renewal for one instance: API dates, notification-derived dates (always
+    /// for APNs, otherwise only where the API couldn't be read) and manual reminders.
+    func expiries(for instanceId: UUID) -> [ExpiryItem] {
+        let manual = manualExpiries.filter { $0.instanceId == instanceId }
+        let manualCategories = Set(manual.map(\.category))
+        let unavailable = expiryUnavailable[instanceId] ?? []
+
+        let fromNotifications = status(for: instanceId).notifications
+            .compactMap { ExpiryItem(notification: $0, instanceId: instanceId) }
+            .filter { $0.category == .apns || unavailable.contains($0.category) }
+            // A date entered by hand is more exact than a notification's day count
+            .filter { !manualCategories.contains($0.category) }
+
+        let all = (fetchedExpiries[instanceId] ?? []) + fromNotifications + manual.map { $0.item() }
+        var seen = Set<String>()
+        return all
+            .filter { $0.category.isEnabled && seen.insert($0.id).inserted }
+            .sorted { $0.expires < $1.expires }
+    }
+
+    /// Manual reminders not tied to a configured instance.
+    private var unassignedExpiries: [ExpiryItem] {
+        let ids = Set(instances.map(\.id))
+        return manualExpiries
+            .filter { $0.instanceId.map { !ids.contains($0) } ?? true }
+            .map { $0.item() }
+            .sorted { $0.expires < $1.expires }
+    }
+
+    /// Every watched renewal, soonest first.
+    var allExpiries: [ExpiryItem] {
+        guard ExpiryWatch.isEnabled else { return [] }
+        return (instances.flatMap { expiries(for: $0.id) } + unassignedExpiries)
+            .sorted { $0.expires < $1.expires }
+    }
+
+    /// Renewals grouped by instance for the Expiry Watch window.
+    var expirySections: [ExpirySection] {
+        guard ExpiryWatch.isEnabled else { return [] }
+        var sections = instances.compactMap { instance -> ExpirySection? in
+            let items = expiries(for: instance.id)
+            return items.isEmpty ? nil : ExpirySection(id: instance.id.uuidString, title: instance.displayName, items: items)
+        }
+        let other = unassignedExpiries
+        if !other.isEmpty {
+            sections.append(ExpirySection(id: "unassigned", title: "Other Reminders", items: other))
+        }
+        return sections
+    }
+
+    func instanceName(for id: UUID?) -> String {
+        id.flatMap { id in instances.first { $0.id == id }?.displayName } ?? "Any server"
+    }
+
+    func addManualExpiry(_ expiry: ManualExpiry) {
+        manualExpiries.append(expiry)
+        ManualExpiryStore.save(manualExpiries)
+        writeToLog.message(stringOfText: ["[Expiry] Added reminder: \(expiry.category.title) \(expiry.name) on \(expiry.expires.formatted(date: .abbreviated, time: .omitted))"])
+        expirySettingsChanged()
+    }
+
+    func removeManualExpiry(id: UUID) {
+        manualExpiries.removeAll { $0.id == id }
+        ManualExpiryStore.save(manualExpiries)
+        expirySettingsChanged()
+    }
+
+    /// Called when Expiry Watch settings change so menus, windows and the icon update.
+    func expirySettingsChanged() {
+        objectWillChange.send()
+        updateMenuBarIcon()
+        if ExpiryWatch.isEnabled {
+            // Read dates for any instance that hasn't been checked yet (e.g. just turned on)
+            if instances.contains(where: { expiryLastChecked[$0.id] == nil }) {
+                refreshExpiriesNow()
+            } else {
+                checkExpiryAlerts()
+            }
+        }
+    }
+
+    /// Pops up once when a renewal enters the 60, 30 or 7 day band (or changes date). At 7 days
+    /// or less, and once expired, it pops up again every day until renewed.
+    private func checkExpiryAlerts() {
+        guard ExpiryWatch.isEnabled else { return }
+        let defaultsKey = "expiryWatchAlerted"
+        let today = Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let dayStyle = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        var alerted = Set(UserDefaults.standard.stringArray(forKey: defaultsKey) ?? [])
+
+        let items = allExpiries
+        let due = items.filter { $0.level >= .notice }.compactMap { item -> (ExpiryItem, String)? in
+            var key = "\(item.id)|\(item.expires.formatted(dayStyle))|\(item.level.rawValue)"
+            if item.level >= .critical { key += "|daily-" + today }
+            return alerted.contains(key) ? nil : (item, key)
+        }
+
+        // Forget renewals that are gone and daily alerts from previous days
+        let currentIds = Set(items.map(\.id))
+        alerted = alerted.filter { key in
+            let itemId = key.components(separatedBy: "|").prefix(3).joined(separator: "|")
+            let staleDaily = key.contains("|daily-") && !key.hasSuffix("|daily-" + today)
+            return currentIds.contains(itemId) && !staleDaily
+        }
+
+        if !due.isEmpty {
+            let lines = due.map { item, _ in
+                "\(instanceName(for: item.instanceId)): \(item.category.title) (\(item.displayName)) — \(item.countdownText), \(item.expires.formatted(date: .abbreviated, time: .omitted))"
+            }
+            writeToLog.message(stringOfText: ["[Expiry] Renewals due:"] + lines.map { "    \($0)" })
+
+            let dueItems = due.map(\.0)
+            let worst = dueItems.map(\.level).max() ?? .notice
+            expiryAlertPanel?.orderOut(nil)
+            expiryAlertPanel = ExpiryAlertPanel(
+                header: worst >= .expired ? "Expiry Watch: Renewal Overdue" : "Expiry Watch: Renewal Due",
+                items: dueItems,
+                instanceName: { [names = Dictionary(uniqueKeysWithValues: instances.map { ($0.id, $0.displayName) })] id in
+                    id.flatMap { names[$0] } ?? "Any server"
+                }
+            )
+            expiryAlertPanel?.showOnActiveScreen()
+            alerted.formUnion(due.map(\.1))
+        }
+        UserDefaults.standard.set(Array(alerted), forKey: defaultsKey)
     }
 
     // MARK: - Health status
@@ -673,6 +876,13 @@ final class MonitorViewModel: ObservableObject {
         JamfInstanceStore.save(instances)
         statuses[id] = nil
         credentials[id] = nil
+        fetchedExpiries[id] = nil
+        expiryLastChecked[id] = nil
+        expiryUnavailable[id] = nil
+        if manualExpiries.contains(where: { $0.instanceId == id }) {
+            manualExpiries.removeAll { $0.instanceId == id }
+            ManualExpiryStore.save(manualExpiries)
+        }
         deleteCredentialsIfUnused(removed)
         Task { await TokenManager.shared.invalidate(id) }
         updateMenuBarIcon()

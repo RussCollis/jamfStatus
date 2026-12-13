@@ -28,6 +28,9 @@ struct SettingsView: View {
             serverTab
                 .tabItem { Label("Server", systemImage: "server.rack") }
 
+            ExpiryWatchSettingsTab()
+                .tabItem { Label("Expiry Watch", systemImage: "calendar.badge.exclamationmark") }
+
             analyticsTab
                 .tabItem { Label("Analytics", systemImage: "chart.bar") }
         }
@@ -298,5 +301,131 @@ struct SettingsView: View {
                 selection = instance.id
             }
         }
+    }
+}
+
+// MARK: - Expiry Watch tab
+
+struct ExpiryWatchSettingsTab: View {
+    @EnvironmentObject var monitor: MonitorViewModel
+
+    @AppStorage(ExpiryWatch.enabledKey)     private var enabled: Bool     = true
+    @AppStorage(ExpiryWatch.affectsIconKey) private var affectsIcon: Bool = true
+
+    // New reminder being entered
+    @State private var newCategory: ExpiryCategory = .apiClient
+    @State private var newInstanceId: UUID?
+    @State private var newName: String = ""
+    @State private var newDate: Date = Calendar.current.date(byAdding: .day, value: 365, to: Date()) ?? Date()
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Watch renewal dates", isOn: $enabled)
+                    .onChange(of: enabled) { _ in monitor.expirySettingsChanged() }
+                Toggle("Show renewals due within \(ExpiryWatch.warningDays) days in the menu bar icon", isOn: $affectsIcon)
+                    .onChange(of: affectsIcon) { _ in monitor.expirySettingsChanged() }
+                    .disabled(!enabled)
+                ExpiryLegend()
+            } header: {
+                Text("Expiry Watch")
+            } footer: {
+                Text("Alerts at \(ExpiryWatch.noticeDays), \(ExpiryWatch.warningDays) and \(ExpiryWatch.criticalDays) days, then daily once \(ExpiryWatch.criticalDays) days or less remain.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                ForEach(ExpiryCategory.automatic) { category in
+                    ExpiryCategoryToggle(category: category)
+                        .disabled(!enabled)
+                }
+            } header: {
+                Text("Read from Jamf Pro")
+            } footer: {
+                Text("Jamf Pro's API has no APNs expiry date, so APNs is read from Jamf Pro's push certificate notification. Add its exact date below for earlier warnings. The account or API client needs read access to Automated Device Enrollment, Volume Purchasing Locations, PKI, SSO Settings and Cloud Identity Providers.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                ForEach(monitor.manualExpiries.sorted { $0.expires < $1.expires }) { reminder in
+                    HStack {
+                        ExpiryChip(item: reminder.item())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(reminder.name.isEmpty ? reminder.category.title : "\(reminder.category.title): \(reminder.name)")
+                            Text("\(monitor.instanceName(for: reminder.instanceId)) · \(reminder.expires.formatted(date: .abbreviated, time: .omitted))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            monitor.removeManualExpiry(id: reminder.id)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove this reminder")
+                    }
+                }
+
+                Picker("Type:", selection: $newCategory) {
+                    ForEach(ExpiryCategory.allCases) { category in
+                        Text(category.title).tag(category)
+                    }
+                }
+                Picker("Server:", selection: $newInstanceId) {
+                    Text("Any server").tag(UUID?.none)
+                    ForEach(monitor.instances) { instance in
+                        Text(instance.displayName).tag(Optional(instance.id))
+                    }
+                }
+                TextField("Name", text: $newName, prompt: Text("e.g. Reporting API client"))
+                    .textFieldStyle(.roundedBorder)
+                DatePicker("Expires:", selection: $newDate, displayedComponents: .date)
+                HStack {
+                    Spacer()
+                    Button("Add Reminder") { addReminder() }
+                        .buttonStyle(.borderedProminent)
+                }
+            } header: {
+                Text("Reminders")
+            } footer: {
+                Text("Jamf Pro doesn't publish an expiry for API client secrets (and Jamf platform API credentials last six months), so add their rotation dates here. Use this for anything else with a deadline too.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!enabled)
+        }
+        .formStyle(.grouped)
+    }
+
+    private func addReminder() {
+        monitor.addManualExpiry(ManualExpiry(
+            instanceId: newInstanceId,
+            category: newCategory,
+            name: newName.trimmingCharacters(in: .whitespaces),
+            expires: newDate
+        ))
+        newName = ""
+    }
+}
+
+/// On/off switch for one Jamf Pro-reported renewal type.
+private struct ExpiryCategoryToggle: View {
+    @EnvironmentObject var monitor: MonitorViewModel
+    let category: ExpiryCategory
+    @AppStorage private var isOn: Bool
+
+    init(category: ExpiryCategory) {
+        self.category = category
+        _isOn = AppStorage(wrappedValue: true, category.defaultsKey)
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Label(category.title, systemImage: category.symbol)
+        }
+        .onChange(of: isOn) { _ in monitor.expirySettingsChanged() }
     }
 }
